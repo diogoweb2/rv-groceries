@@ -101,14 +101,18 @@ per-store shopping lists for Diogo; items flagged for camping there flow into th
   items already suggested into checklists.
 - **Calendar (timeline) view.** The Camping tab has two views, toggled by an icon in the
   header (calendar ⇄ list); the list view is the default and the choice is not persisted.
-  The calendar shows **one month at a time** as a project-style timeline: day columns across
-  the top (weekday initial + day number, weekends shaded, today highlighted), and **one
-  horizontal bar per camping** spanning the days from its start date to its end date.
-  - Trips are ordered by start date (ties broken by title); tapping a bar opens the trip.
+  The calendar shows **one month at a time** as a project-style timeline running **vertically**
+  (the month scrolls down, never sideways): one row per day down the left gutter (day number +
+  weekday initial, weekends shaded, today highlighted), and **one vertical bar per camping**
+  spanning the day rows from its start date to its end date.
+  - Trips are ordered by start date (ties broken by title) and packed into as few side-by-side
+    lanes as possible — a trip reuses a lane once the previous trip in it has ended, so a month
+    with no overlapping trips uses the full width. Tapping a bar opens the trip.
+  - Each bar shows the trip title, plus its length in days when it spans more than two days.
   - Bars are coloured by status: planned (blue), active (amber), completed (green). A colour
     legend sits under the timeline.
   - `cancelled` trips are **not shown** in the calendar.
-  - A trip crossing a month boundary is clipped to the visible month and marked with `‹` / `›`
+  - A trip crossing a month boundary is clipped to the visible month and marked with `↑` / `↓`
     on the clipped side.
   - Arrows move month by month; a **Today** shortcut appears whenever the displayed month is
     not the current one. The timeline auto-scrolls to today (or, in other months, to the first
