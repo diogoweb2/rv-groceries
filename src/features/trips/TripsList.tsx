@@ -7,7 +7,8 @@ import { localToday } from '@/lib/date'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Plus, Tent, Trash2, CalendarDays, Star } from 'lucide-react'
+import { Plus, Tent, Trash2, CalendarDays, Star, List } from 'lucide-react'
+import { TripsCalendar } from './TripsCalendar'
 import type { Trip } from '@/types'
 
 const STATUS_BADGE: Record<Trip['status'], { label: string; variant: 'default' | 'success' | 'warning' | 'info' }> = {
@@ -66,6 +67,7 @@ export function TripsList() {
   const amenities = useAmenities()
   const identity = useAppStore(s => s.identity)!
   const [filter, setFilter] = useState<'upcoming' | 'all'>('upcoming')
+  const [view, setView] = useState<'list' | 'calendar'>('list')
   const [ratingDialogOpen, setRatingDialogOpen] = useState(false)
   const [pendingRating, setPendingRating] = useState(0)
   const promptedTripRef = useRef<string | null>(null)
@@ -106,9 +108,18 @@ export function TripsList() {
       {/* Header */}
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
         <h1 className="text-xl font-bold text-gray-800">🏕️ Your trips</h1>
-        <Button size="icon" onClick={() => navigate('/trips/new')}>
-          <Plus className="w-5 h-5" />
-        </Button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setView(v => (v === 'list' ? 'calendar' : 'list'))}
+            className="w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 text-gray-600 active:bg-gray-200"
+            aria-label={view === 'list' ? 'Show calendar view' : 'Show list view'}
+          >
+            {view === 'list' ? <CalendarDays className="w-5 h-5" /> : <List className="w-5 h-5" />}
+          </button>
+          <Button size="icon" onClick={() => navigate('/trips/new')}>
+            <Plus className="w-5 h-5" />
+          </Button>
+        </div>
       </div>
 
       {/* Rating notification banner — shown when a completed trip needs this user's rating */}
@@ -128,6 +139,10 @@ export function TripsList() {
         </div>
       )}
 
+      {view === 'calendar' ? (
+        <TripsCalendar trips={trips} />
+      ) : (
+        <>
       {/* Filter tabs */}
       <div className="flex gap-1 px-4 mb-3">
         {(['upcoming', 'all'] as const).map(f => (
@@ -205,6 +220,8 @@ export function TripsList() {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Rating dialog — triggered from the banner */}
       <Dialog open={ratingDialogOpen} onClose={() => setRatingDialogOpen(false)} title="How was it?">

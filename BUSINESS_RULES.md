@@ -99,6 +99,22 @@ per-store shopping lists for Diogo; items flagged for camping there flow into th
 - **Amenities** can be selected at creation and **edited afterward** via that dialog. Editing
   amenities updates the trip record and future stats, but does **not** retroactively change
   items already suggested into checklists.
+- **Calendar (timeline) view.** The Camping tab has two views, toggled by an icon in the
+  header (calendar ⇄ list); the list view is the default and the choice is not persisted.
+  The calendar shows **one month at a time** as a project-style timeline: day columns across
+  the top (weekday initial + day number, weekends shaded, today highlighted), and **one
+  horizontal bar per camping** spanning the days from its start date to its end date.
+  - Trips are ordered by start date (ties broken by title); tapping a bar opens the trip.
+  - Bars are coloured by status: planned (blue), active (amber), completed (green). A colour
+    legend sits under the timeline.
+  - `cancelled` trips are **not shown** in the calendar.
+  - A trip crossing a month boundary is clipped to the visible month and marked with `‹` / `›`
+    on the clipped side.
+  - Arrows move month by month; a **Today** shortcut appears whenever the displayed month is
+    not the current one. The timeline auto-scrolls to today (or, in other months, to the first
+    trip of that month).
+  - The month filter tabs (Upcoming / All trips) apply to the list view only — the calendar
+    always shows every non-cancelled trip that overlaps the displayed month.
 - **Deletion** removes the trip and **all nested checklists and their items** (no orphaned
   data). It takes effect immediately, with no confirmation.
 - **Auto-checklists on creation.** When a trip is created, one checklist is generated per
