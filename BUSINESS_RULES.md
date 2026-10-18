@@ -535,6 +535,17 @@ supermarket.
 - **No pinning.** Supermarket items have no persist/pin behaviour.
 - **Drag-and-drop reordering.** Items within a list can be reordered by dragging (via a grip
   handle), same as trip checklist items.
+- **AI sort.** The list header has an **AI sort** button (shown while anything is left to buy).
+  It sends the unbought items to an AI (OpenRouter, via the `aiSortSupermarket` Cloud Function;
+  the key lives only in the `OPENROUTER_API_KEY` function secret) which groups them into the
+  **areas of a typical Toronto supermarket**, in the order a shopper walks the store — always
+  starting with **Produce** (fruits & vegetables). The list is reordered to match, each item
+  remembers its area, and an **area header** (e.g. *Produce*, *Meat & Seafood*) is shown above
+  each run of unbought items in the same area. Bought items stay at the bottom with no headers.
+  - Items added **after** an AI sort skip the learned auto-sort (§16) and go to the end of the
+    unbought group under a *Not sorted yet* header until the next AI sort.
+  - Dragging still works and still teaches §16; a header appears wherever the area changes.
+  - Needs connectivity; on failure the list is left unchanged and an error is shown.
 - **Bought items move to the end.** Checking an item as bought moves it to the bottom of the
   list (below all other items); un-checking it leaves it in place rather than moving it back.
 - **Quantity stepper.** Every item is created with quantity 1 and can be adjusted anytime with a
@@ -575,7 +586,7 @@ record, keyed by store, §11/§15).
 - **Recency + sharpening.** The memory is an exponential moving average, so the **most recent
   sort carries the most weight** while older sorts still count; the ordering keeps getting
   more accurate the more the user re-sorts.
-- **Auto-sort on add.** In an existing list, **every time an item is added** the whole list
+- **Auto-sort on add.** In an existing list that has **not been AI-sorted** (§15), **every time an item is added** the whole list
   is re-sorted by the learned order. An item is scored by the average learned position of its
   known words; items whose words have no history yet sink to the bottom of the unbought group
   (in their current order), and bought items always stay at the very bottom (§15). The user

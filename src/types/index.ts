@@ -324,6 +324,11 @@ export interface SupermarketItem {
    * and new lists are seeded with a copy.
    */
   anywhereId?: string
+  /**
+   * Store area (e.g. "Produce", "Meat & Seafood") assigned by the list's AI
+   * sort (§15). The list shows an area header wherever it changes.
+   */
+  area?: string
   /** The linked trip-side item, when `forCamping` is set (§8). */
   linkedTripId?: string
   linkedChecklistId?: string

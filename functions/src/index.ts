@@ -21,6 +21,7 @@ initializeApp();
 setGlobalOptions({maxInstances: 10});
 
 const appPin = defineSecret("APP_PIN");
+const openRouterKey = defineSecret("OPENROUTER_API_KEY");
 
 const MAX_FAILURES = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
@@ -675,3 +676,98 @@ export const addFromSmartPrice = onRequest(async (req, res) => {
   });
   res.json({ok: true, status: "added", store: storeDisplayName});
 });
+
+const AI_SORT_MODEL = "google/gemini-2.5-flash";
+
+/**
+ * AI sort for a Supermarket list (§15): groups the given items into store
+ * areas in the order a shopper walks a typical Toronto supermarket, always
+ * starting with Produce. Returns `areas` in walking order, each with the ids
+ * of its items. Every input id appears exactly once (unplaced ids go to
+ * "Other").
+ */
+export const aiSortSupermarket = onCall(
+  {secrets: [openRouterKey]},
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in first");
+    }
+    const {storeName, items} = request.data ?? {};
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new HttpsError("invalid-argument", "items are required");
+    }
+    const clean = (items as {id: unknown; name: unknown}[])
+      .filter((i) => typeof i.id === "string" && typeof i.name === "string")
+      .slice(0, 200)
+      .map((i) => ({id: i.id as string, name: (i.name as string).trim()}));
+
+    const prompt = [
+      "You organise a grocery shopping list for a supermarket in Toronto,",
+      `Canada (store: ${typeof storeName === "string" ? storeName : "any"}).`,
+      "Group the items into the store areas/aisles where they are found in a",
+      "typical Toronto supermarket (e.g. No Frills, FreshCo, Loblaws, Metro,",
+      "Costco). Order the areas in the order a shopper walks the store. The",
+      "first area is ALWAYS \"Produce\" (fruits & vegetables) when any item",
+      "belongs there. Use short, common area names such as Produce, Bakery,",
+      "Deli, Meat & Seafood, Dairy & Eggs, Frozen, Pantry, Snacks, Beverages,",
+      "Household, Personal Care. Order items sensibly within each area.",
+      "Every item id must appear exactly once.",
+      "Reply with JSON only: {\"areas\":[{\"name\":\"Produce\",",
+      "\"ids\":[\"<id>\"]}]}",
+      "",
+      "Items:",
+      ...clean.map((i) => `${i.id}: ${i.name}`),
+    ].join("\n");
+
+    const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${openRouterKey.value()}`,
+        "Content-Type": "application/json",
+        "X-Title": "RV Groceries",
+      },
+      body: JSON.stringify({
+        model: AI_SORT_MODEL,
+        messages: [{role: "user", content: prompt}],
+        response_format: {type: "json_object"},
+        temperature: 0,
+      }),
+    });
+    if (!resp.ok) {
+      logger.error(`aiSortSupermarket: OpenRouter ${resp.status}`,
+        await resp.text());
+      throw new HttpsError("unavailable", "AI sort failed");
+    }
+    const body = await resp.json();
+    const content: string = body?.choices?.[0]?.message?.content ?? "";
+    let parsed: {areas?: {name?: unknown; ids?: unknown}[]};
+    try {
+      parsed = JSON.parse(content.replace(/^```(json)?|```$/gm, "").trim());
+    } catch {
+      logger.error("aiSortSupermarket: bad JSON", content);
+      throw new HttpsError("internal", "AI sort returned bad data");
+    }
+
+    // Keep only known ids, each once; anything the model dropped → "Other".
+    const known = new Set(clean.map((i) => i.id));
+    const seen = new Set<string>();
+    const areas: {name: string; ids: string[]}[] = [];
+    for (const a of parsed.areas ?? []) {
+      const name = typeof a.name === "string" && a.name.trim() ?
+        a.name.trim() : "Other";
+      const ids = (Array.isArray(a.ids) ? a.ids : [])
+        .filter((id): id is string =>
+          typeof id === "string" && known.has(id) && !seen.has(id));
+      ids.forEach((id) => seen.add(id));
+      if (ids.length) areas.push({name, ids});
+    }
+    const missing = clean.map((i) => i.id).filter((id) => !seen.has(id));
+    if (missing.length) areas.push({name: "Other", ids: missing});
+
+    // The walk always starts at fruits/vegetables.
+    const produce = areas.findIndex((a) =>
+      /produce|fruit|vegetable|veggie/i.test(a.name));
+    if (produce > 0) areas.unshift(...areas.splice(produce, 1));
+    return {areas};
+  },
+);

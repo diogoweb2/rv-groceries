@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
+import { getFunctions, httpsCallable } from 'firebase/functions'
 import {
   DndContext,
   closestCenter,
@@ -29,11 +30,12 @@ import { useAppStore } from '@/lib/store'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { ArrowLeft, CheckCheck, Plus, Minus, GripVertical, Trash2, MoreVertical, Globe } from 'lucide-react'
+import { ArrowLeft, CheckCheck, Plus, Minus, GripVertical, Trash2, MoreVertical, Globe, Sparkles, Loader2 } from 'lucide-react'
 import { AddSupermarketItemSheet } from './AddSupermarketItemSheet'
 import { RvIcon } from '@/components/RvIcon'
 import type { SupermarketItem } from '@/types'
 import { useOverflowMenu } from '@/hooks/useOverflowMenu'
+import { auth } from '@/lib/firebase'
 
 // Distance (px) the row must be swiped right before releasing deletes it.
 const SWIPE_DELETE_THRESHOLD = 96
@@ -268,6 +270,7 @@ export function SupermarketDetail() {
   const [items, setItems] = useState<SupermarketItem[]>([])
   const [adding, setAdding] = useState(false)
   const [completing, setCompleting] = useState(false)
+  const [aiSorting, setAiSorting] = useState(false)
   // Item being renamed via tap-on-name, and the dialog's draft text.
   const [renaming, setRenaming] = useState<SupermarketItem | null>(null)
   const [renameText, setRenameText] = useState('')
@@ -319,6 +322,59 @@ export function SupermarketDetail() {
     }
   }
 
+  // Persist the given order as-is, re-indexing only items that moved.
+  async function applyOrder(ordered: SupermarketItem[]) {
+    if (!list) return
+    setItems(ordered)
+    for (let i = 0; i < ordered.length; i++) {
+      const it = ordered[i]
+      if (it.order !== i) {
+        await updateSupermarketItem(list.id, it.id, { order: i }, identity, it.rev)
+      }
+    }
+  }
+
+  // AI sort (§15): an AI groups the unbought items into Toronto supermarket
+  // areas in walking order (Produce first); bought items stay at the bottom.
+  async function handleAiSort() {
+    if (!list || aiSorting) return
+    const unbought = items.filter(i => !i.checked)
+    if (unbought.length === 0) return
+    setAiSorting(true)
+    try {
+      const aiSort = httpsCallable<
+        { storeName: string; items: { id: string; name: string }[] },
+        { areas: { name: string; ids: string[] }[] }
+      >(getFunctions(auth.app), 'aiSortSupermarket')
+      const { data } = await aiSort({
+        storeName: storeLabel(stores, list),
+        items: unbought.map(i => ({ id: i.id, name: i.name })),
+      })
+      const byId = new Map(unbought.map(i => [i.id, i]))
+      const sorted: SupermarketItem[] = []
+      for (const a of data.areas) {
+        for (const iid of a.ids) {
+          const it = byId.get(iid)
+          if (it) sorted.push({ ...it, area: a.name })
+        }
+      }
+      const ordered = [...sorted, ...items.filter(i => i.checked)]
+      setItems(ordered)
+      for (let i = 0; i < ordered.length; i++) {
+        const it = ordered[i]
+        const prev = byId.get(it.id)
+        if (it.order !== i || (prev && prev.area !== it.area)) {
+          await updateSupermarketItem(list.id, it.id, { order: i, area: it.area }, identity, it.rev)
+        }
+      }
+    } catch (err) {
+      console.error('AI sort failed', err)
+      alert('AI sort failed — try again')
+    } finally {
+      setAiSorting(false)
+    }
+  }
+
   async function handleAdd(raw: string, anywhere: boolean) {
     const { name, forCamping } = parseCampingFlag(raw.trim())
     if (!name || !list) return
@@ -336,13 +392,20 @@ export function SupermarketDetail() {
     )
     // Register new names so supermarket autocomplete learns them.
     if (!match) await ensureCatalogItem(catalog, name, 'grocery')
-    // Auto-sort the list by learned order every time an item is added (§16).
     const newItem: SupermarketItem = {
       id: ref.id, listId: list.id, catalogItemId: match?.id, name, qty: '1',
       checked: false, order: items.length,
       rev: 1, baseRev: 0, updatedBy: identity, updatedAt: new Date().toISOString(),
     }
-    await applySortedOrder([...items, newItem])
+    if (items.some(i => i.area)) {
+      // AI-sorted list (§15): keep the areas intact — the new item waits at the
+      // end of the unbought group until the next AI sort.
+      const unbought = items.filter(i => !i.checked)
+      await applyOrder([...unbought, newItem, ...items.filter(i => i.checked)])
+    } else {
+      // Auto-sort the list by learned order every time an item is added (§16).
+      await applySortedOrder([...items, newItem])
+    }
     // "<name> -> camping" shorthand: flag it now; it reaches the trip's
     // "Bring to Truck" list once bought (§15).
     if (forCamping) await setSupermarketItemForCamping(list, newItem, true, trips, identity)
@@ -462,6 +525,8 @@ export function SupermarketDetail() {
   }
 
   const bought = items.filter(i => i.checked).length
+  // Area headers appear once the list has been AI-sorted (§15).
+  const showAreas = items.some(i => !i.checked && i.area)
   // Only reveal COMPLETE once at least 20% of the list is checked off, so the
   // person building the list can't finish it by mistake.
   const canComplete = items.length > 0 && bought / items.length >= 0.2
@@ -478,6 +543,17 @@ export function SupermarketDetail() {
             <h1 className="text-lg font-bold text-gray-800 truncate">{storeLabel(stores, list)}</h1>
             <p className="text-sm text-gray-500">{bought}/{items.length} bought</p>
           </div>
+          {items.some(i => !i.checked) && (
+            <Button
+              variant="secondary"
+              onClick={handleAiSort}
+              disabled={aiSorting}
+              className="gap-1.5"
+            >
+              {aiSorting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              AI sort
+            </Button>
+          )}
           {canComplete && (
             <Button
               onClick={handleComplete}
@@ -494,9 +570,14 @@ export function SupermarketDetail() {
       <div className="flex-1 overflow-y-auto pb-8">
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={items.map(i => i.id)} strategy={verticalListSortingStrategy}>
-            {items.map(item => (
+            {items.map((item, idx) => (
+              <div key={item.id}>
+              {showAreas && !item.checked && (idx === 0 || items[idx - 1].area !== item.area) && (
+                <div className="px-4 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-[#2f6b4f] bg-gray-50">
+                  {item.area ?? 'Not sorted yet'}
+                </div>
+              )}
               <SortableItem
-                key={item.id}
                 item={item}
                 cartRide={cartRideId === item.id}
                 onToggle={toggleBought}
@@ -506,6 +587,7 @@ export function SupermarketDetail() {
                 onDelete={handleDelete}
                 onRemove={handleRemove}
               />
+              </div>
             ))}
           </SortableContext>
         </DndContext>
