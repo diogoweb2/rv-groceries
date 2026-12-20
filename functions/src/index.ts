@@ -677,7 +677,14 @@ export const addFromSmartPrice = onRequest(async (req, res) => {
   res.json({ok: true, status: "added", store: storeDisplayName});
 });
 
-const AI_SORT_MODEL = "google/gemini-2.5-flash";
+// Tried in order: OpenRouter retires model ids over time (gemini-2.5-flash
+// went away in Dec 2026), so a dead/unavailable model falls through to the
+// next one instead of breaking AI sort.
+const AI_SORT_MODELS = [
+  "google/gemini-3.5-flash",
+  "google/gemini-3.1-flash-lite",
+  "~google/gemini-flash-latest",
+];
 
 /**
  * AI sort for a Supermarket list (§15): groups the given items into store
@@ -719,23 +726,29 @@ export const aiSortSupermarket = onCall(
       ...clean.map((i) => `${i.id}: ${i.name}`),
     ].join("\n");
 
-    const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${openRouterKey.value()}`,
-        "Content-Type": "application/json",
-        "X-Title": "RV Groceries",
-      },
-      body: JSON.stringify({
-        model: AI_SORT_MODEL,
-        messages: [{role: "user", content: prompt}],
-        response_format: {type: "json_object"},
-        temperature: 0,
-      }),
-    });
-    if (!resp.ok) {
-      logger.error(`aiSortSupermarket: OpenRouter ${resp.status}`,
+    let resp: Response | undefined;
+    for (const model of AI_SORT_MODELS) {
+      resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${openRouterKey.value()}`,
+          "Content-Type": "application/json",
+          "X-Title": "RV Groceries",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{role: "user", content: prompt}],
+          response_format: {type: "json_object"},
+          temperature: 0,
+        }),
+      });
+      if (resp.ok) break;
+      logger.error(`aiSortSupermarket: OpenRouter ${resp.status} (${model})`,
         await resp.text());
+      // Auth/credit problems won't be fixed by another model.
+      if (resp.status === 401 || resp.status === 402) break;
+    }
+    if (!resp?.ok) {
       throw new HttpsError("unavailable", "AI sort failed");
     }
     const body = await resp.json();
